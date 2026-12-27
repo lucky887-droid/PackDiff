@@ -55,4 +55,36 @@ class ScopeTest {
         assertEquals(2, check(a.getParent(),b.getParent()));
         assertEquals(1, check(a.getParent(),b.getParent(),"--scope","pack"));
     }
+
+    @Test void ignoredNamesAreNotValidatedOrReportedButStillCount() throws IOException {
+        Path a = make("A",1);
+        Path b = make("B",1);
+        for (String ignored : List.of("private\u200b", "private\u200b.jar")) {
+            Files.writeString(Files.createDirectories(b.resolve(ignored)).resolve("inner.jar"), "ignored");
+        }
+        Files.writeString(b.resolve("private\u200b.txt"), "ignored");
+        assertEquals(0, check(a,b,"--scope","mods"));
+        var result = limited(a,b,PackScanner.Scope.MODS,4);
+        assertEquals(1,result.changes().size());
+        assertTrue(result.warnings().isEmpty());
+        assertFalse(result.toString().contains("private"));
+        assertThrows(IOException.class, () -> limited(a,b,PackScanner.Scope.MODS,3));
+        Files.writeString(b.resolve("unsafe\u200b.jar"),"unsafe");
+        assertEquals(2, check(a,b,"--scope","mods"));
+    }
+
+    private Comparison limited(Path a, Path b, PackScanner.Scope scope, int budget) throws IOException {
+        return PackScanner.compare(a,b,scope,ignored -> {},ignored -> {},budget);
+    }
+
+    @Test void autoSharesOneVisitBudgetAcrossRootAndChildrenPerSide() throws IOException {
+        Path a = make("A",1).getParent();
+        Path b = make("B",1).getParent();
+        assertEquals(0, limited(a,b,PackScanner.Scope.AUTO,2).differences());
+        Files.writeString(b.resolve("ignored.txt"), "extra root entry");
+        IOException failure = assertThrows(IOException.class, () -> limited(a,b,PackScanner.Scope.AUTO,2));
+        assertTrue(failure.getMessage().contains("After exceeds the 2 entry limit"));
+        assertEquals(0, limited(a,b,PackScanner.Scope.AUTO,3).differences());
+        assertEquals(0, limited(a,b,PackScanner.Scope.PACK,1).differences());
+    }
 }

@@ -129,18 +129,28 @@ record ModMetadata(String id, String name, String version, String loader) {
 
     // Bound both the intermediate string and total substitutions, including nested references.
     private static String resolveVersion(String text, String jarVersion, org.tomlj.TomlTable props) {
-        for (int step = 0; text != null && text.length() <= 256; step++) {
-            int start = text.indexOf("${");
+        int cursor = 0;
+        int replacements = 0;
+        while (text != null && text.length() <= 256) {
+            int start = text.indexOf("${", cursor);
             if (start < 0) return text;
             int end = text.indexOf('}', start);
-            if (step >= 16 || end < 0 || !text.startsWith("${file.", start)) break;
+            if (end < 0 || !text.startsWith("${file.", start)) break;
             String key = text.substring(start + 7, end);
             if (!key.matches("[a-zA-Z0-9_-]{1,128}")) break;
+            if (start > cursor && text.charAt(start - 1) == '$') {
+                // Commons Lang consumes the escape and leaves a literal marker. Never rescan it.
+                text = text.substring(0, start - 1) + text.substring(start);
+                cursor = end;
+                continue;
+            }
+            if (++replacements > 16) break;
             Object value = key.equals("jarVersion") ? jarVersion : props == null ? null : props.get(List.of(key));
             if (!(value instanceof String || value instanceof Number || value instanceof Boolean)) break;
             String scalar = value.toString();
             if (scalar.length() > 256 || scalar.isBlank()) break;
             text = text.substring(0, start) + scalar + text.substring(end + 1);
+            cursor = start; // Resolve nested references only from the inserted value onward.
         }
         return "";
     }

@@ -28,14 +28,16 @@ final class PackScanner {
     private final List<String> warnings;
     private final String side;
     private final Consumer<String> progress;
+    private final int entryLimit;
     private final byte[] block = new byte[64 * 1024];
     private int visited;
     private long bytes;
 
-    private PackScanner(String side, List<String> warnings, Consumer<String> progress) {
+    private PackScanner(String side, List<String> warnings, Consumer<String> progress, int entryLimit) {
         this.side = side;
         this.warnings = warnings;
         this.progress = progress;
+        this.entryLimit = Math.min(MAX_ENTRIES, entryLimit);
     }
 
     static Comparison compare(Path before, Path after, Consumer<String> progress) throws IOException {
@@ -44,9 +46,14 @@ final class PackScanner {
 
     static Comparison compare(Path before, Path after, Scope requested, Consumer<String> progress,
                               Consumer<Scope> selected) throws IOException {
+        return compare(before, after, requested, progress, selected, MAX_ENTRIES);
+    }
+
+    static Comparison compare(Path before, Path after, Scope requested, Consumer<String> progress,
+                              Consumer<Scope> selected, int entryLimit) throws IOException {
         var warnings = new ArrayList<String>();
-        var left = new PackScanner("Before", warnings, progress);
-        var right = new PackScanner("After", warnings, progress);
+        var left = new PackScanner("Before", warnings, progress, entryLimit);
+        var right = new PackScanner("After", warnings, progress, entryLimit);
         Path a = before.toAbsolutePath().normalize();
         Path b = after.toAbsolutePath().normalize();
         Scope scope = left.resolve(a, requested);
@@ -58,13 +65,19 @@ final class PackScanner {
         return Comparison.between(left.items, right.items, warnings);
     }
 
+    private void countEntry() throws IOException {
+        interrupt();
+        if (++visited > entryLimit)
+            throw new IOException(side + " exceeds the " + String.format(Locale.ROOT, "%,d", entryLimit)
+                    + " entry limit.");
+    }
+
     private Scope resolve(Path root, Scope requested) throws IOException {
         if (!Files.isDirectory(root, NOFOLLOW_LINKS) || link(root)) {
             throw new IOException(side + " must be an existing local folder, not a link.");
         }
         if (requested != Scope.AUTO) return requested;
         boolean namedMods = root.endsWith("mods");
-        boolean jars = false;
         boolean children = false;
         for (String folder : FOLDERS) {
             Path child = root.resolve(folder);
@@ -72,14 +85,10 @@ final class PackScanner {
             if (link(child) || Files.isDirectory(child, NOFOLLOW_LINKS)) children = true;
         }
         if (!children) return Scope.MODS;
-        int entries = 0;
         try (var stream = Files.newDirectoryStream(root)) {
             for (Path path : stream) {
-                interrupt();
-                if (++entries > MAX_ENTRIES) throw new IOException(side + " exceeds the 30,000 entry limit.");
-                if (path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")
-                        && !Files.isDirectory(path, NOFOLLOW_LINKS)) jars = true;
-                if (jars || namedMods)
+                countEntry();
+                if (namedMods || (isJar(path) && !Files.isDirectory(path, NOFOLLOW_LINKS)))
                     throw new IOException(side + " is ambiguous. Choose Mods only (--scope mods) "
                             + "or Pack roots (--scope pack).");
             }
@@ -123,12 +132,16 @@ final class PackScanner {
                 & 0x400) != 0;
     }
 
+    private static boolean isJar(Path path) {
+        return path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar");
+    }
+
     private void visit(Path folder, String prefix, Kind kind, int depth) throws IOException {
         if (depth > 24) throw new IOException(side + " exceeds the 24-level folder limit.");
         try (var entries = Files.newDirectoryStream(folder)) {
             for (Path path : entries) {
-                interrupt();
-                if (++visited > MAX_ENTRIES) throw new IOException(side + " exceeds the 30,000 entry limit.");
+                countEntry();
+                if (kind == Kind.MOD && (!isJar(path) || Files.isDirectory(path, NOFOLLOW_LINKS))) continue;
                 String relative = prefix + "/" + path.getFileName();
                 if (relative.length() > 1024 || relative.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
                     throw new IOException(side + " has an unsafe or overly long filename.");
@@ -139,7 +152,6 @@ final class PackScanner {
                 var attrs = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
                 if (attrs.isDirectory() && kind != Kind.MOD) visit(path, relative, kind, depth + 1);
                 if (!attrs.isRegularFile()) continue;
-                if (kind == Kind.MOD && !relative.toLowerCase(Locale.ROOT).endsWith(".jar")) continue;
                 progress.accept(side + "  /  " + relative);
                 String digest = hash(path, attrs.size(), kind == Kind.MOD ? 512 * MIB : 64 * MIB);
                 if (kind == Kind.MOD) addJar(path, relative, digest);

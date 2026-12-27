@@ -75,6 +75,50 @@ class MetadataTest {
         assertEquals(1,compare().count(CHANGED));
     }
 
+    @Test void escapedVersionIsLiteralEvenIfPropertyChangesOrIsMissing() throws IOException {
+        String escaped = "1.0-$${file.release}";
+        forge(a, escaped, "release='0'");
+        forge(b, escaped, "release='1'");
+        var result = compare();
+        assertEquals(1, result.count(REPACKED));
+        assertEquals("1.0-${file.release}", result.changes().getFirst().before().version());
+        assertEquals("1.0-${file.release}", result.changes().getFirst().after().version());
+        forge(b, escaped, "");
+        assertEquals(1, compare().count(REPACKED));
+        assertTrue(compare().warnings().isEmpty());
+    }
+
+    @Test void mixedAndNestedEscapesDoNotReenterResolution() throws IOException {
+        String pattern = "${file.base}-$${file.patch}-${file.patch}";
+        String props = "base='1.$${file.literal}.${file.minor}'\nminor=2\npatch=";
+        forge(a, pattern, props + "4");
+        forge(b, pattern, props + "5");
+        var result = compare();
+        assertEquals(1, result.count(UPDATED));
+        assertEquals("1.${file.literal}.2-${file.patch}-4",result.changes().getFirst().before().version());
+        assertEquals("1.${file.literal}.2-${file.patch}-5",result.changes().getFirst().after().version());
+    }
+
+    @Test void substitutionLimitIsSharedAcrossTheVersion() throws IOException {
+        String placeholder = "${file.a}";
+        forge(a, placeholder.repeat(16), "a=1");
+        forge(b, placeholder.repeat(17), "a=1");
+        var result = compare();
+        assertEquals("1".repeat(16),result.changes().getFirst().before().version());
+        assertEquals("",result.changes().getFirst().after().version());
+        assertEquals(1,result.count(CHANGED));
+        assertEquals(1,result.warnings().size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"${file.x:-1}", "${file.${file.key}}", "1-${file.a", "1-$${file.a"})
+    void unsupportedSyntaxWarns(String ref) throws IOException {
+        forge(a,ref,"a=1\nkey='a'");
+        var result = compare();
+        assertEquals("",result.changes().getFirst().before().version());
+        assertTrue(result.warnings().getFirst().contains("unknown version"));
+    }
+
     @Test void physicalInventoryIsLoaderSpecific() throws IOException {
         String id="[[mods]]\nmodId='example.tool'\nversion='1'";
         jar(a.resolve(".neo.JAR"),"META-INF/neoforge.mods.toml",id);
