@@ -77,9 +77,10 @@ public record Comparison(List<Change> changes, List<String> warnings) {
         Status status;
         if (a == null) status = Status.ADDED;
         else if (b == null) status = Status.REMOVED;
-        else if (!a.version.equals(b.version)) status = Status.UPDATED;
+        else if (!a.version.isEmpty() && !b.version.isEmpty() && !a.version.equals(b.version)) status = Status.UPDATED;
         else if (!a.sha256.equals(b.sha256)) {
-            status = a.kind == Kind.MOD && !a.version.isEmpty() ? Status.REPACKED : Status.CHANGED;
+            status = a.kind == Kind.MOD && !a.version.isEmpty() && !b.version.isEmpty()
+                    ? Status.REPACKED : Status.CHANGED;
         } else if (!a.file.equals(b.file)) status = Status.RENAMED;
         else status = Status.UNCHANGED;
         return new Change(status, a, b);

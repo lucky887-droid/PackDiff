@@ -52,7 +52,7 @@ class ScannerTest {
         assertEquals("Tree", result.changes().getFirst().name());
         assertEquals("2", result.changes().getFirst().before().version());
         assertEquals("1", result.changes().getFirst().after().version());
-        assertTrue(result.warnings().isEmpty());
+        assertTrue(result.warnings().getFirst().contains("Fabric Loader"));
     }
 
     @Test void identifiesRepackAndRenameSeparately() throws IOException {
@@ -84,7 +84,7 @@ class ScannerTest {
     @Test void readsNeoForgeAndQuilt() throws IOException {
         jar(a.resolve("test.jar"), "META-INF/neoforge.mods.toml", "[[mods]]\nmodId='neo'\nversion='2'\n");
         jar(b.resolve("quilt.jar"), "quilt.mod.json", """
-                {"quilt_loader":{"id":"q","version":"1","metadata":{"name":"Quilt demo"}}}
+                {"quilt_loader":{"id":"quilt_test","version":"1","metadata":{"name":"Quilt demo"}}}
                 """);
         var result = compare();
         assertEquals("Quilt", result.changes().getFirst().after().loader());

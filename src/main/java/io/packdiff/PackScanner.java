@@ -156,7 +156,7 @@ final class PackScanner {
         }
     }
 
-    private void addJar(Path file, String relative, String digest) {
+    private void addJar(Path file, String relative, String digest) throws IOException {
         List<ModMetadata> info;
         try {
             info = ModMetadata.read(file);
@@ -164,10 +164,18 @@ final class PackScanner {
             info = List.of();
         }
         if (info.isEmpty()) {
-            warnings.add(side + ": no readable supported metadata in " + relative + ". Matched by filename.");
+            warnings.add(side + ": missing, invalid or unsupported metadata in " + relative
+                    + ". Check descriptor limits, ID, version and duplicate keys. Matched by filename.");
             items.add(new Item(Kind.MOD, "", file.getFileName().toString(), "", "Unknown", relative, digest));
         }
         for (var mod : info) {
+            if (mod.version().isBlank())
+                warnings.add(side + ": unknown version for " + mod.id() + " in " + relative
+                        + ". Check the manifest and file properties.");
+            if (mod.loader().equals("Fabric") && (file.getFileName().toString().startsWith(".")
+                    || !relative.endsWith(".jar") || Files.isHidden(file)))
+                warnings.add(side + ": inventoried " + relative
+                        + " although Fabric Loader 0.20.1 skips this filename or hidden file.");
             items.add(new Item(Kind.MOD, mod.id(), mod.name(), mod.version(), mod.loader(), relative, digest));
         }
     }

@@ -1,6 +1,7 @@
 package io.packdiff;
 
-import com.google.gson.*;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonReader;
 import org.tomlj.Toml;
 
@@ -69,13 +70,38 @@ record ModMetadata(String id, String name, String version, String loader) {
         var reader = new JsonReader(new StringReader(text));
         reader.setStrictness(Strictness.STRICT);
         reader.setNestingLimit(64);
-        JsonObject data = JsonParser.parseReader(reader).getAsJsonObject();
-        if (reader.peek() != com.google.gson.stream.JsonToken.END_DOCUMENT) throw new IOException("Trailing data");
-        if (quilt) data = data.getAsJsonObject("quilt_loader");
-        JsonObject meta = quilt ? data.getAsJsonObject("metadata") : data;
-        return checked(data.get("id").getAsString(),
-                meta != null && meta.has("name") ? meta.get("name").getAsString() : null,
-                data.get("version").getAsString(), quilt ? "Quilt" : "Fabric");
+        var fields = new HashMap<String, String>();
+        readFields(reader, quilt ? Section.QUILT_ROOT : Section.FABRIC, fields);
+        if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("Trailing data");
+        String version = fields.get("version");
+        if (version == null || version.isBlank()) throw new IOException("Missing version");
+        return checked(fields.get("id"), fields.get("name"), version, quilt ? "Quilt" : "Fabric");
+    }
+
+    // Stream only the relevant objects. A JSON tree would silently replace duplicate identity keys.
+    private enum Section { FABRIC, QUILT_ROOT, QUILT_LOADER, QUILT_METADATA }
+
+    private static void readFields(JsonReader reader, Section section, Map<String, String> fields) throws IOException {
+        reader.beginObject();
+        var seen = new HashSet<String>();
+        while (reader.hasNext()) {
+            String key = reader.nextName();
+            if (!seen.add(key)) throw new IOException("Duplicate metadata key");
+            if (section == Section.QUILT_ROOT && key.equals("quilt_loader")) {
+                readFields(reader, Section.QUILT_LOADER, fields);
+            } else if (section == Section.QUILT_LOADER && key.equals("metadata")) {
+                readFields(reader, Section.QUILT_METADATA, fields);
+            } else if (switch (section) {
+                case FABRIC -> key.equals("id") || key.equals("version") || key.equals("name");
+                case QUILT_ROOT -> false;
+                case QUILT_LOADER -> key.equals("id") || key.equals("version");
+                case QUILT_METADATA -> key.equals("name");
+            }) {
+                if (reader.peek() != JsonToken.STRING) throw new IOException("Expected string field");
+                fields.put(key, reader.nextString());
+            } else reader.skipValue();
+        }
+        reader.endObject();
     }
 
     private static List<ModMetadata> toml(String text, String loader, ZipFile zip) throws IOException {
@@ -93,7 +119,7 @@ record ModMetadata(String id, String name, String version, String loader) {
         for (int i = 0; i < mods.size(); i++) {
             var mod = mods.getTable(i);
             String version = mod.getString("version");
-            if ("${file.jarVersion}".equals(version)) version = jarVersion;
+            version = resolveVersion(version, jarVersion, document.getTable("properties"));
             var info = checked(mod.getString("modId"), mod.getString("displayName"), version, loader);
             if (!seen.add(info.id())) throw new IOException("Repeated mod ID");
             result.add(info);
@@ -101,8 +127,32 @@ record ModMetadata(String id, String name, String version, String loader) {
         return result;
     }
 
+    // Bound both the intermediate string and total substitutions, including nested references.
+    private static String resolveVersion(String text, String jarVersion, org.tomlj.TomlTable props) {
+        for (int step = 0; text != null && text.length() <= 256; step++) {
+            int start = text.indexOf("${");
+            if (start < 0) return text;
+            int end = text.indexOf('}', start);
+            if (step >= 16 || end < 0 || !text.startsWith("${file.", start)) break;
+            String key = text.substring(start + 7, end);
+            if (!key.matches("[a-zA-Z0-9_-]{1,128}")) break;
+            Object value = key.equals("jarVersion") ? jarVersion : props == null ? null : props.get(List.of(key));
+            if (!(value instanceof String || value instanceof Number || value instanceof Boolean)) break;
+            String scalar = value.toString();
+            if (scalar.length() > 256 || scalar.isBlank()) break;
+            text = text.substring(0, start) + scalar + text.substring(end + 1);
+        }
+        return "";
+    }
+
     private static ModMetadata checked(String id, String name, String version, String loader) throws IOException {
-        if (id == null || !id.matches("[a-zA-Z0-9_.-]{1,128}")) throw new IOException("Invalid ID");
+        String pattern = switch (loader) {
+            case "Fabric", "Quilt" -> "[a-z][a-z0-9_-]{1,63}";
+            case "Forge" -> "[a-z][a-z0-9_]{1,63}";
+            case "NeoForge" -> "(?=.{2,64}$)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*";
+            default -> throw new IOException("Unsupported descriptor");
+        };
+        if (id == null || !id.matches(pattern)) throw new IOException("Invalid ID");
         return new ModMetadata(id, name == null || name.isBlank() ? id : clean(name),
                 version == null ? "" : clean(version), loader);
     }
