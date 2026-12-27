@@ -1,0 +1,43 @@
+plugins {
+    id 'application'
+}
+
+group = 'io.packdiff'
+version = '1.0.0'
+
+repositories { mavenCentral() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+
+dependencies {
+    implementation 'com.google.code.gson:gson:2.15.0'
+    implementation 'org.tomlj:tomlj:2.2.0'
+    implementation 'com.formdev:flatlaf:3.8'
+    testImplementation platform('org.junit:junit-bom:6.0.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+application {
+    mainClass = 'io.packdiff.Main'
+    applicationName = 'packdiff'
+    applicationDefaultJvmArgs = ['-Xmx512m']
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+    options.compilerArgs += ['-Xlint:all,-serial']
+}
+test {
+    useJUnitPlatform()
+    systemProperty 'java.awt.headless', 'true'
+}
+jar {
+    manifest { attributes 'Main-Class': application.mainClass.get(), 'Implementation-Version': project.version }
+}
+tasks.register('resolveInputs') {
+    doLast {
+        ['compileClasspath','runtimeClasspath','testCompileClasspath','testRuntimeClasspath'].each {
+            configurations[it].resolve()
+        }
+    }
+}
