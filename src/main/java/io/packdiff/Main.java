@@ -7,7 +7,7 @@ import javax.swing.SwingUtilities;
 
 public final class Main {
     private static final String HELP = """
-            PackDiff 1.0.0  |  Compare unpacked Minecraft modpacks offline
+            PackDiff %s  |  Compare unpacked Minecraft modpacks offline
 
             packdiff                                 Open the desktop app
             packdiff BEFORE AFTER [--json] [--output FILE] [--check]
@@ -19,7 +19,16 @@ public final class Main {
             --json         Include unchanged entries, hashes and warnings in JSON.
             --output FILE  Create a new UTF-8 report. Existing files are protected.
             --check        Return 1 for differences, 0 for none. Errors return 2.
-            """;
+            """.formatted(version());
+
+    private static String version() {
+        try (var stream = Main.class.getResourceAsStream("/packdiff.version")) {
+            if (stream == null) throw new IOException("Missing version resource");
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8).strip();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
 
     public static void main(String[] args) {
         if (args.length == 0) {

@@ -147,6 +147,7 @@ class ScannerTest {
         try {
             Files.createSymbolicLink(a.resolve("alias.jar"), target);
         } catch (IOException | UnsupportedOperationException denied) {
+            if (File.separatorChar == '/') throw denied;
             Assumptions.abort("File system cannot create symlinks");
         }
         var result = compare();

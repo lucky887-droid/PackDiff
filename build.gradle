@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'io.packdiff'
-version = '1.0.0'
+version = file('src/main/resources/packdiff.version').text.trim()
 
 repositories { mavenCentral() }
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
@@ -21,9 +21,9 @@ application {
     mainClass = 'io.packdiff.Main'
     applicationName = 'packdiff'
     applicationDefaultJvmArgs = ['-Xmx512m']
-    applicationDistribution.from('LICENSE', 'THIRD-PARTY.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md')
+    applicationDistribution.from('LICENSE', 'THIRD-PARTY.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md')
     applicationDistribution.from('docs') {
-        include 'third-party/**', 'USAGE.md', 'sample.png'
+        include 'third-party/**', 'USAGE.md', 'sample.png', 'RUNTIME.md'
         into 'docs'
     }
 }
@@ -38,4 +38,13 @@ test {
 }
 jar {
     manifest { attributes 'Main-Class': application.mainClass.get(), 'Implementation-Version': project.version }
+}
+
+// Package only the jpackage image prepared and verified by tools/package-windows.ps1.
+tasks.register('windowsZip', Zip) {
+    archiveFileName = "PackDiff-${project.version}-windows-x64.zip"
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from(layout.buildDirectory.dir('portable'))
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
 }

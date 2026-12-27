@@ -8,6 +8,8 @@
 .DS_Store
 Thumbs.db
 /reports/
+/runtime-inputs/
+/.token-savior-cache.json
 /packs/
 /mods/
 /config/

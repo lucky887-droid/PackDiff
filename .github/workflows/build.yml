@@ -29,16 +29,10 @@ jobs:
           java-version: '21'
       - name: Test and build Java distribution
         if: runner.os != 'Windows'
-        run: ./gradlew --no-daemon clean check distZip
+        run: |
+          ./gradlew --no-daemon clean check distZip
+          python3 tools/verify_packages.py
       - name: Test and build Windows portable distribution
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\tools\package-windows.ps1
-      - name: Save tested packages
-        if: runner.os == 'Windows' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: packdiff-distributions
-          path: build/distributions/*
-          if-no-files-found: error
-          retention-days: 14
+        run: .\tools\package-windows.ps1 -Fetch
