@@ -6,8 +6,8 @@ Use JDK 21 and the Gradle wrapper. Run `./gradlew clean test installDist` (Windo
 
 ## Milestones
 - [x] Bootstrap build and recovery plan
-- [x] Bounded, read-only folder comparison, reports and CLI (compile once Desktop is present)
-- [ ] Desktop workflow, filters, export and demonstration
+- [x] Bounded, read-only folder comparison, reports and CLI
+- [x] Desktop workflow, filters, export and demonstration
 - [ ] Regression tests, CI, packaging, documentation and release checks
 
 Only use generated fixtures for tests. No uploading or publishing is needed. The goal is a local, GitHub-ready repository and a runnable Windows app.
