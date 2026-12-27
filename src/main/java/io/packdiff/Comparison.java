@@ -13,8 +13,8 @@ public record Comparison(List<Change> changes, List<String> warnings) {
         String key() {
             return kind + ":" + (id.isEmpty() ? "path:" + file : "id:" + id);
         }
-        String label() {
-            return version.isBlank() ? file : version;
+        String searchable() {
+            return String.join(" ", kind.name(), id, name, version, loader, file, sha256);
         }
     }
 
@@ -23,7 +23,8 @@ public record Comparison(List<Change> changes, List<String> warnings) {
         String name() { return item().name(); }
         Kind kind() { return item().kind(); }
         String searchText() {
-            return (status + " " + before + " " + after).toLowerCase(Locale.ROOT);
+            return (status.name() + " " + (before == null ? "" : before.searchable())
+                    + " " + (after == null ? "" : after.searchable())).toLowerCase(Locale.ROOT);
         }
     }
 

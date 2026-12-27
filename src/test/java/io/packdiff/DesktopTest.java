@@ -14,6 +14,49 @@ import static org.junit.jupiter.api.Assertions.*;
 class DesktopTest {
     @TempDir Path root;
 
+    @Test void backgroundExportIsExactAndRefusesOverwrite() throws Exception {
+        var sample = Demo.sample();
+        Path expected = root.resolve("expected.json"), actual = root.resolve("actual.json");
+        Reports.save(sample, true, expected);
+        for (int i = 0; i < 2; i++) {
+            var done = new java.util.concurrent.CompletableFuture<Throwable>();
+            SwingUtilities.invokeAndWait(() -> Desktop.saveAsync(sample, true, actual, e -> {
+                if (SwingUtilities.isEventDispatchThread()) done.complete(e);
+                else done.completeExceptionally(new AssertionError("off EDT"));
+            }));
+            Throwable failure = done.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            if (i == 0) assertNull(failure);
+            else assertInstanceOf(FileAlreadyExistsException.class, failure);
+            assertEquals(-1, Files.mismatch(expected, actual));
+        }
+    }
+
+    @Test void staleLargeFiltersCannotReplaceNewResults() throws Exception {
+        var panel = new AtomicReference<ResultsPanel>();
+        var sample = Demo.sample();
+        var many = new Comparison(java.util.Collections.nCopies(2000, sample.changes().getFirst()), List.of());
+        SwingUtilities.invokeAndWait(() -> {
+            Theme.install();
+            panel.set(new ResultsPanel());
+            panel.get().showResult(many);
+            var field = find(panel.get(), JTextField.class);
+            field.setText("missing");
+            field.setText("map_atlas");
+        });
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 200 && count.get() != 2000; i++) {
+            Thread.sleep(20);
+            SwingUtilities.invokeAndWait(() -> count.set(find(panel.get(), JTable.class).getRowCount()));
+        }
+        assertEquals(2000, count.get());
+        SwingUtilities.invokeAndWait(() -> {
+            panel.get().showResult(many);
+            panel.get().showResult(sample);
+        });
+        Thread.sleep(250);
+        SwingUtilities.invokeAndWait(() -> assertEquals(8, find(panel.get(), JTable.class).getRowCount()));
+    }
+
     @Test void sampleFiltersAndReset() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             Theme.install();
@@ -24,6 +67,10 @@ class DesktopTest {
             button(app, "Added").doClick(0);
             assertEquals(2, table.getRowCount());
             JTextField field = find(app, JTextField.class);
+            field.setText("null");
+            assertEquals(0, table.getRowCount());
+            field.setText("sha256");
+            assertEquals(0, table.getRowCount());
             field.setText("map_atlas");
             assertEquals(1, table.getRowCount());
             field.setText("");

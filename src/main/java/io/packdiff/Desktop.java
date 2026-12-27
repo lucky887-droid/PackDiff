@@ -26,6 +26,7 @@ final class Desktop extends JPanel {
     private Comparison current;
     private SwingWorker<Comparison, String> worker;
     private boolean sample;
+    private boolean exporting;
 
     static void open() {
         install();
@@ -89,6 +90,7 @@ final class Desktop extends JPanel {
     }
 
     private void reset() {
+        results.cancelPending();
         scope.setEnabled(true);
         scopeLabel.setText("Scope");
         current = null;
@@ -129,7 +131,7 @@ final class Desktop extends JPanel {
         current = result;
         results.showResult(result);
         display(results);
-        export.setEnabled(true);
+        export.setEnabled(!exporting);
     }
 
     private void compare() {
@@ -202,13 +204,38 @@ final class Desktop extends JPanel {
         String ext = asJson ? ".json" : ".md";
         Path file = chooser.getSelectedFile().toPath();
         if (!file.toString().toLowerCase(java.util.Locale.ROOT).endsWith(ext)) file = Path.of(file + ext);
-        try {
-            Reports.save(current, asJson, file);
-            JOptionPane.showMessageDialog(this, "Saved " + file.getFileName(), "Report exported",
-                    JOptionPane.INFORMATION_MESSAGE);
-        } catch (Exception e) {
-            error(e);
-        }
+        Path destination = file;
+        exporting = true;
+        export.setEnabled(false);
+        export.setText("Saving…");
+        saveAsync(current, asJson, destination, failure -> {
+            exporting = false;
+            export.setText("Export report");
+            export.setEnabled(current != null);
+            if (failure != null) error(failure);
+            else JOptionPane.showMessageDialog(this, "Saved " + destination.getFileName(),
+                    "Report exported", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    static void saveAsync(Comparison snapshot, boolean json, Path file, java.util.function.Consumer<Throwable> finish) {
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                Reports.save(snapshot, json, file);
+                return null;
+            }
+            @Override protected void done() {
+                try {
+                    get();
+                    finish.accept(null);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    finish.accept(e);
+                } catch (ExecutionException e) {
+                    finish.accept(e.getCause());
+                }
+            }
+        }.execute();
     }
 
     private void error(Throwable e) {

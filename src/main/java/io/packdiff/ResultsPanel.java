@@ -24,6 +24,12 @@ final class ResultsPanel extends JPanel {
     private final JPanel body = panel(cards);
     private Comparison result;
     private int filter;
+    private boolean resetting;
+    private int sortColumn = -1;
+    private boolean descending;
+    private SwingWorker<View, Void> pending;
+    private final javax.swing.Timer debounce = new javax.swing.Timer(150, e -> refresh());
+    private List<String> terms;
 
     ResultsPanel() {
         super(new BorderLayout(0, 13));
@@ -41,10 +47,11 @@ final class ResultsPanel extends JPanel {
         var controls = panel(new BorderLayout(8, 0));
         search.putClientProperty("JTextField.placeholderText", "Search name, ID, file…");
         search.getAccessibleContext().setAccessibleName("Search results");
+        debounce.setRepeats(false);
         search.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { refresh(); }
-            public void removeUpdate(DocumentEvent e) { refresh(); }
-            public void changedUpdate(DocumentEvent e) { refresh(); }
+            public void insertUpdate(DocumentEvent e) { edited(); }
+            public void removeUpdate(DocumentEvent e) { edited(); }
+            public void changedUpdate(DocumentEvent e) { edited(); }
         });
         kind.getAccessibleContext().setAccessibleName("Filter by type");
         kind.addActionListener(e -> refresh());
@@ -55,7 +62,17 @@ final class ResultsPanel extends JPanel {
 
         table.setDefaultRenderer(Object.class, new Cell());
         table.setRowHeight(46);
-        table.setAutoCreateRowSorter(true);
+        table.getTableHeader().addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent e) {
+                int col = table.columnAtPoint(e.getPoint());
+                if (col >= 0 && SwingUtilities.isLeftMouseButton(e)) sort(col);
+            }
+        });
+        for (int i = 0; i < table.getColumnCount(); i++) {
+            int col = i;
+            table.registerKeyboardAction(e -> sort(col), KeyStroke.getKeyStroke("alt " + (i + 1)),
+                    JComponent.WHEN_FOCUSED);
+        }
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setShowHorizontalLines(true);
         table.setGridColor(LINE);
@@ -107,13 +124,43 @@ final class ResultsPanel extends JPanel {
     }
 
     void showResult(Comparison comparison) {
+        resetting = true;
+        terms = null;
         result = comparison;
         filter = 0;
         search.setText("");
         kind.setSelectedIndex(0);
         warnings.setVisible(!result.warnings().isEmpty());
         warnings.setText("Warnings  " + result.warnings().size());
+        resetting = false;
+        model.rows = List.of();
+        model.fireTableDataChanged();
         refresh();
+    }
+
+    private void sort(int column) {
+        descending = column == sortColumn && !descending;
+        sortColumn = column;
+        for (int i = 0; i < table.getColumnCount(); i++)
+            table.getColumnModel().getColumn(i).setHeaderValue(model.getColumnName(i)
+                    + (i == column ? descending ? "  ↓" : "  ↑" : ""));
+        table.getTableHeader().repaint();
+        refresh();
+    }
+
+    private void edited() {
+        if (resetting || result == null) return;
+        if (result.changes().size() <= 500) refresh();
+        else {
+            cancelPending();
+            debounce.restart();
+        }
+    }
+
+    void cancelPending() {
+        debounce.stop();
+        if (pending != null) pending.cancel(true);
+        pending = null;
     }
 
     private static int category(Status s) {
@@ -126,19 +173,72 @@ final class ResultsPanel extends JPanel {
     }
 
     private void refresh() {
-        if (result == null) return;
-        String query = search.getText().strip().toLowerCase(Locale.ROOT);
-        int type = kind.getSelectedIndex();
-        List<Change> visible = new ArrayList<>();
-        int[] counts = new int[5];
-        for (var change : result.changes()) {
-            if (type != 0 && type != change.kind().ordinal() + 1) continue;
-            if (!query.isEmpty() && !change.searchText().contains(query)) continue;
-            int group = category(change.status());
-            counts[group]++;
-            if (group != 4) counts[0]++;
-            if (filter == group || (filter == 0 && group != 4)) visible.add(change);
+        if (result == null || resetting) return;
+        cancelPending();
+        var query = new Query(result.changes(), terms, search.getText().strip().toLowerCase(Locale.ROOT),
+                kind.getSelectedIndex(), filter, sortColumn, descending);
+        if (result.changes().size() <= 500) {
+            display(query.compute());
+            return;
         }
+        footer.setText("Updating results…");
+        pending = new SwingWorker<>() {
+            @Override protected View doInBackground() { return query.compute(); }
+            @Override protected void done() {
+                if (pending != this || isCancelled()) return;
+                pending = null;
+                try {
+                    display(get());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException e) {
+                    footer.setText("Could not update results. Retry the comparison.");
+                }
+            }
+        };
+        pending.execute();
+    }
+
+    private record View(List<Change> rows, int[] counts, List<String> terms) {}
+
+    // No Swing components are read by the worker. A completed index belongs to one comparison.
+    private record Query(List<Change> rows, List<String> cached, String text, int type, int filter,
+                         int column, boolean reverse) {
+        View compute() {
+            List<Change> visible = new ArrayList<>();
+            int[] counts = new int[5];
+            boolean index = cached == null && !text.isEmpty();
+            List<String> terms = index ? new ArrayList<>(rows.size()) : cached;
+            for (int i = 0; i < rows.size(); i++) {
+                checkInterrupted();
+                var change = rows.get(i);
+                if (index) terms.add(change.searchText());
+                if (type != 0 && type != change.kind().ordinal() + 1) continue;
+                if (!text.isEmpty() && !terms.get(i).contains(text)) continue;
+                int group = category(change.status());
+                counts[group]++;
+                if (group != 4) counts[0]++;
+                if (filter == group || (filter == 0 && group != 4)) visible.add(change);
+            }
+            if (column >= 0) {
+                Comparator<Change> byCell = (a, b) -> {
+                    checkInterrupted();
+                    return Grid.cell(a, column).compareToIgnoreCase(Grid.cell(b, column));
+                };
+                visible.sort(reverse ? byCell.reversed() : byCell);
+            }
+            return new View(visible, counts, terms);
+        }
+
+        private static void checkInterrupted() {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+        }
+    }
+
+    private void display(View view) {
+        terms = view.terms();
+        var visible = view.rows();
+        int[] counts = view.counts();
         String[] names = {"Changes", "Added", "Removed", "Modified", "Unchanged"};
         for (int i = 0; i < filters.size(); i++) {
             var tab = filters.get(i);
@@ -187,7 +287,9 @@ final class ResultsPanel extends JPanel {
         @Override public String getColumnName(int column) { return columns[column]; }
         @Override public int getRowCount() { return rows.size(); }
         @Override public Object getValueAt(int row, int col) {
-            var c = rows.get(row);
+            return cell(rows.get(row), col);
+        }
+        private static String cell(Change c, int col) {
             return switch (col) {
                 case 0 -> Reports.title(c.status());
                 case 1 -> Reports.title(c.kind());
@@ -196,7 +298,7 @@ final class ResultsPanel extends JPanel {
                 default -> value(c.after(), c.status());
             };
         }
-        private String value(Item item, Status status) {
+        private static String value(Item item, Status status) {
             if (item == null) return "—";
             if (status == Status.RENAMED) return item.file().substring("mods/".length());
             if (!item.version().isEmpty()) return item.version();
