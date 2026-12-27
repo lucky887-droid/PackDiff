@@ -11,8 +11,10 @@ public final class Main {
 
             packdiff                                 Open the desktop app
             packdiff BEFORE AFTER [--json] [--output FILE] [--check]
+            packdiff --folders FILE [--json] [--output FILE] [--check]
 
             Select two pack roots or two mods directories. Markdown is the default.
+            --folders FILE Read two folder paths from a UTF-8 file, one per line.
             --json         Include unchanged entries, hashes and warnings in JSON.
             --output FILE  Create a new UTF-8 report. Existing files are protected.
             --check        Return 1 for differences, 0 for none. Errors return 2.
@@ -32,8 +34,13 @@ public final class Main {
             return 0;
         }
         try {
-            if (args.length < 2 || args[0].startsWith("--") || args[1].startsWith("--"))
+            if (args.length < 2 || args[1].startsWith("--"))
                 throw new IllegalArgumentException();
+            String[] folders;
+            if (args[0].equals("--folders")) folders = readFolders(Path.of(args[1]));
+            else if (args[0].startsWith("--")) throw new IllegalArgumentException();
+            else folders = args;
+            if (folders[0].isBlank() || folders[1].isBlank()) throw new IllegalArgumentException();
             boolean json = false;
             boolean check = false;
             Path output = null;
@@ -49,7 +56,7 @@ public final class Main {
                     default -> throw new IllegalArgumentException();
                 }
             }
-            var result = PackScanner.compare(Path.of(args[0]), Path.of(args[1]), ignored -> {});
+            var result = PackScanner.compare(Path.of(folders[0]), Path.of(folders[1]), ignored -> {});
             if (output == null) {
                 var writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
                 Reports.write(result, json, writer);
@@ -66,6 +73,20 @@ public final class Main {
             err.println("PackDiff: " + message(e));
         }
         return 2;
+    }
+
+    private static String[] readFolders(Path file) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Choose a regular UTF-8 folder list.");
+        try (var in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(262145);
+            if (bytes.length > 262144) throw new IOException("Folder list exceeds 256 KiB.");
+            String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            if (text.startsWith("\uFEFF")) text = text.substring(1);
+            String[] lines = text.lines().toArray(String[]::new);
+            if (lines.length != 2) throw new IOException("Expected two paths, one per line.");
+            return lines;
+        }
     }
 
     static String message(Throwable e) {

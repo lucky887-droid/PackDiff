@@ -8,6 +8,10 @@ Use JDK 21 and the Gradle wrapper. Run `./gradlew clean test installDist` (Windo
 - [x] Bootstrap build and recovery plan
 - [x] Bounded, read-only folder comparison, reports and CLI
 - [x] Desktop workflow, filters, export and demonstration
-- [ ] Regression tests, CI, packaging, documentation and release checks
+- [x] Regression tests, CI configuration, packaging, documentation and local release checks
 
-Only use generated fixtures for tests. No uploading or publishing is needed. The goal is a local, GitHub-ready repository and a runnable Windows app.
+## 1.0.0 handoff
+
+The Windows portable image and Java distribution build with the script in `tools`. Run it from the repository root with JDK 21. Use generated fixtures only. This release was tested locally on Windows. Windows can require additional privileges for the symlink test. A junction was separately confirmed to be skipped. Non-ASCII command-line paths may require the UTF-8 folder list described in USAGE.md.
+
+For the next release, check the hosted test matrix, review reports on a real instance with the owner's permission and confirm the runtime redistribution materials before distributing a portable ZIP. No hosted repository or credentials are needed to resume development.

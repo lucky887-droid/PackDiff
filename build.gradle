@@ -21,6 +21,11 @@ application {
     mainClass = 'io.packdiff.Main'
     applicationName = 'packdiff'
     applicationDefaultJvmArgs = ['-Xmx512m']
+    applicationDistribution.from('LICENSE', 'THIRD-PARTY.md', 'README.md', 'CHANGELOG.md', 'SECURITY.md')
+    applicationDistribution.from('docs') {
+        include 'third-party/**', 'USAGE.md', 'sample.png'
+        into 'docs'
+    }
 }
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
@@ -33,11 +38,4 @@ test {
 }
 jar {
     manifest { attributes 'Main-Class': application.mainClass.get(), 'Implementation-Version': project.version }
-}
-tasks.register('resolveInputs') {
-    doLast {
-        ['compileClasspath','runtimeClasspath','testCompileClasspath','testRuntimeClasspath'].each {
-            configurations[it].resolve()
-        }
-    }
 }
