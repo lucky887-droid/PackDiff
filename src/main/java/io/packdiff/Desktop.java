@@ -6,6 +6,7 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
@@ -24,16 +25,37 @@ final class Desktop extends JPanel {
     private final JPanel center = panel(new BorderLayout());
     private final JLabel progress = label("", 14, MUTED, false);
     private Comparison current;
-    private SwingWorker<Comparison, String> worker;
+    private final Consumer<SwingWorker<Comparison, String>> submit;
+    private final Scan scan;
+    private ScanWorker worker;
     private boolean sample;
     private boolean exporting;
+
+    @FunctionalInterface
+    interface Scan {
+        Comparison run(Path left, Path right, PackScanner.Scope scope, Consumer<String> progress,
+                       Consumer<PackScanner.Scope> selected) throws Exception;
+    }
 
     static void open() {
         install();
         var frame = new JFrame("PackDiff");
         frame.setIconImages(List.of(logo(16), logo(32), logo(64), logo(128)));
-        frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
-        frame.setContentPane(new Desktop());
+        var app = new Desktop();
+        frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        frame.setContentPane(app);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) {
+                if (!app.canClose()) {
+                    Toolkit.getDefaultToolkit().beep();
+                    app.export.setText("Saving… Please wait");
+                    return;
+                }
+                if (app.worker != null) app.worker.stopScan();
+                app.results.cancelPending();
+                frame.dispose();
+            }
+        });
         frame.setMinimumSize(new Dimension(1000, 630));
         var bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
         frame.setSize(Math.min(1160, bounds.width), Math.min(820, bounds.height));
@@ -42,7 +64,13 @@ final class Desktop extends JPanel {
     }
 
     Desktop() {
+        this(SwingWorker::execute, PackScanner::compare);
+    }
+
+    Desktop(Consumer<SwingWorker<Comparison, String>> submit, Scan scan) {
         super(new BorderLayout(0, 22));
+        this.submit = submit;
+        this.scan = scan;
         setBackground(BASE);
         setBorder(pad(24, 28, 24, 28));
         var top = panel(new BorderLayout(0, 24));
@@ -136,12 +164,9 @@ final class Desktop extends JPanel {
 
     private void compare() {
         if (worker != null) {
-            worker.cancel(true);
+            worker.stopScan();
             return;
         }
-        Path left = before.path;
-        Path right = after.path;
-        var requested = (PackScanner.Scope) scope.getSelectedItem();
         reset();
         scope.setEnabled(false);
         before.browse.setEnabled(false);
@@ -158,35 +183,56 @@ final class Desktop extends JPanel {
         var holder = panel(new BorderLayout());
         holder.add(busy, BorderLayout.NORTH);
         display(holder);
-        worker = new SwingWorker<>() {
-            private PackScanner.Scope selected;
-            @Override protected Comparison doInBackground() throws Exception {
-                return PackScanner.compare(left, right, requested, this::publish, s -> selected = s);
+        worker = new ScanWorker(bar);
+        submit.accept(worker);
+    }
+
+    private final class ScanWorker extends SwingWorker<Comparison, String> {
+        private final Path left = before.path;
+        private final Path right = after.path;
+        private final PackScanner.Scope requested = (PackScanner.Scope) scope.getSelectedItem();
+        private final JProgressBar bar;
+        private PackScanner.Scope selected;
+
+        ScanWorker(JProgressBar bar) { this.bar = bar; }
+
+        @Override protected Comparison doInBackground() throws Exception {
+            return scan.run(left, right, requested, this::publish, s -> selected = s);
+        }
+
+        @Override protected void process(List<String> paths) {
+            if (worker == this) progress.setText(paths.getLast());
+        }
+
+        // EDT only. A queued worker may never enter doInBackground or deliver done.
+        // Detach first, even if the task has finished and its completion is queued.
+        void stopScan() {
+            if (detach()) cancel(true);
+        }
+
+        private boolean detach() {
+            if (worker != this) return false;
+            worker = null;
+            bar.setIndeterminate(false);
+            before.browse.setEnabled(true);
+            after.browse.setEnabled(true);
+            demo.setEnabled(true);
+            compare.setText("Compare");
+            reset();
+            return true;
+        }
+
+        @Override protected void done() {
+            if (!detach() || isCancelled()) return;
+            try {
+                present(get());
+                if (requested == PackScanner.Scope.AUTO) scopeLabel.setText(selected.toString());
+            } catch (ExecutionException e) {
+                error(e.getCause());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-            @Override protected void process(List<String> paths) {
-                progress.setText(paths.getLast());
-            }
-            @Override protected void done() {
-                bar.setIndeterminate(false);
-                worker = null;
-                before.browse.setEnabled(true);
-                after.browse.setEnabled(true);
-                demo.setEnabled(true);
-                compare.setText("Compare");
-                reset();
-                try {
-                    present(get());
-                    if (requested == PackScanner.Scope.AUTO) scopeLabel.setText(selected.toString());
-                } catch (CancellationException ignored) {
-                    // The user cancelled and the selectors are ready to use again.
-                } catch (ExecutionException e) {
-                    error(e.getCause());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        };
-        worker.execute();
+        }
     }
 
     private void export() {
@@ -205,6 +251,16 @@ final class Desktop extends JPanel {
         Path file = chooser.getSelectedFile().toPath();
         if (!file.toString().toLowerCase(java.util.Locale.ROOT).endsWith(ext)) file = Path.of(file + ext);
         Path destination = file;
+        exportTo(destination, asJson, failure -> {
+            if (failure != null) error(failure);
+            else JOptionPane.showMessageDialog(this, "Saved " + destination.getFileName(),
+                    "Report exported", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    boolean canClose() { return !exporting; }
+
+    void exportTo(Path destination, boolean asJson, Consumer<Throwable> finish) {
         exporting = true;
         export.setEnabled(false);
         export.setText("Saving…");
@@ -212,13 +268,11 @@ final class Desktop extends JPanel {
             exporting = false;
             export.setText("Export report");
             export.setEnabled(current != null);
-            if (failure != null) error(failure);
-            else JOptionPane.showMessageDialog(this, "Saved " + destination.getFileName(),
-                    "Report exported", JOptionPane.INFORMATION_MESSAGE);
+            finish.accept(failure);
         });
     }
 
-    static void saveAsync(Comparison snapshot, boolean json, Path file, java.util.function.Consumer<Throwable> finish) {
+    static void saveAsync(Comparison snapshot, boolean json, Path file, Consumer<Throwable> finish) {
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() throws Exception {
                 Reports.save(snapshot, json, file);
