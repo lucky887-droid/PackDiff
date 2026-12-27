@@ -1,6 +1,6 @@
 # Windows runtime release gate
 
-This document describes a local release candidate. No rights to distribute third-party binaries are inferred from a passing test. Keep publication on hold until the source delivery and notices have been independently reviewed.
+These instructions apply only to an optional Windows image for local development. The Java ZIP requires a separate Java installation and contains no JDK or JRE. Do not attach the runtime image to the initial GitHub release. The runtime source delivery and notice checks below are separate from publishing PackDiff source and the Java ZIP.
 
 ## Rebuild the portable app
 

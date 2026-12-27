@@ -118,6 +118,18 @@ def check(temp, portable):
     run(0, "before", "after", "--output", "changes.md")
     run(2, "before", "before", "--output", "changes.md")
     require("Updated (2)" in (dest / "changes.md").read_text(encoding="utf-8"), "Overwrite or Markdown error")
+    for i, side in enumerate(("before", "after")):
+        mods = dest / side / "mods"
+        with zipfile.ZipFile(mods / "forge.jar", "w") as jar:
+            jar.writestr(zipfile.ZipInfo("META-INF/mods.toml"),
+                         "[[mods]]\nmodId='test_id'\nversion='1.0-$${file.release}'\n"
+                         f"[properties]\nrelease='{i}'")
+    (dest / "after/mods/ignored\u200b").mkdir()
+    changes = json.loads(run(1, *pair, "--scope", "mods", "--json"))["changes"]
+    require(len(changes) == 2, "Unexpected inventory")
+    forge = next(c for c in changes if c["before"]["id"] == "test_id")
+    require(forge["status"] == "REPACKED" and all(forge[s]["version"] == "1.0-${file.release}"
+            for s in ("before", "after")), "Escaped version mismatch")
     print(name, "verified", sha(DIST / (name + ".zip")))
     return result
 

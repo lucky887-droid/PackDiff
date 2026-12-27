@@ -18,7 +18,8 @@ PackDiff reads **user-selected local folders**. It never starts Minecraft, loads
 
 | Resource | Limit |
 | --- | --- |
-| Visited entries and resulting items | 30,000 each |
+| Enumerated filesystem entries | 30,000 total across Auto scope detection and traversal |
+| Resulting inventory items | 30,000 |
 | Recursion below each supported directory | 24 levels |
 | Relative filename | 1,024 UTF-16 code units, no control or format characters |
 | JAR size / other file size | 512 MiB / 64 MiB |
@@ -29,6 +30,8 @@ PackDiff reads **user-selected local folders**. It never starts Minecraft, loads
 | Declared TOML mods per file | 128 |
 | File-local substitutions per version / intermediate characters | 16 / 256 |
 | UTF-8 CLI folder list | 256 KiB |
+
+Every entry returned by an enumerated directory counts, including excluded files and folders. Looking up the five fixed pack folder names is not a directory enumeration. Explicit modes skip the Auto enumeration. Mods only skips irrelevant files and directories before checking report names. Included or reported paths still undergo validation.
 
 File, tree and total size violations abort comparison. Archive metadata restrictions produce a warning and filename fallback. Review warnings even when the exit code is zero.
 

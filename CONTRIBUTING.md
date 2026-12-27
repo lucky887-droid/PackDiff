@@ -31,7 +31,9 @@ Use explicit versions and review the upstream release and security advisories. W
 
 ## Releases
 
-Update `src/main/resources/packdiff.version` and record the change in the changelog. Gradle, both launch paths and the packaging script use that resource. Follow [runtime release checks](docs/RUNTIME.md). Verify both ZIPs, sidecars and third-party notices. The verifier runs actual comparisons, checks for missed changes, tests overwrite protection, verifies Markdown links and launches the portable CLI without a system JDK on PATH. CI performs checks without uploading artifacts. A passing build does not authorize publication.
+Update `src/main/resources/packdiff.version` and record the change in the changelog. Gradle, both launch paths and the packaging script use that resource. Run the Java build and extracted-package check above. Generate a SHA-256 sidecar for the exact ZIP. Attach only that Java ZIP and sidecar to the initial release.
+
+On pushes and pull requests, CI tests the Java distribution on three operating systems. Manual workflow runs also exercise the [optional Windows runtime build](docs/RUNTIME.md). The verifier runs comparisons, tests overwrite protection, verifies Markdown links and notices and, with --windows, launches the portable CLI without a system JDK on PATH. CI performs checks without uploading artifacts.
 
 ## Desktop performance probe
 

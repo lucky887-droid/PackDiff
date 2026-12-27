@@ -32,7 +32,14 @@ jobs:
         run: |
           ./gradlew --no-daemon clean check distZip
           python3 tools/verify_packages.py
-      - name: Test and build Windows portable distribution
+      - name: Test and build Java distribution on Windows
         if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\gradlew.bat --no-daemon clean check distZip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/verify_packages.py
+      - name: Verify optional portable distribution on manual runs
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: .\tools\package-windows.ps1 -Fetch

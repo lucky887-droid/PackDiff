@@ -23,6 +23,8 @@ Choose the two Meadow folders to include configuration files. Choose both `mods`
 
 For example, select **Mods only** when comparing two mods folders with their own config subfolders. Ambiguous Auto input returns CLI exit 2 before any report is created.
 
+Mods only ignores subdirectories and unrelated file types. They still count toward the directory entry limit. During a scan you can click **Cancel** and immediately start a new comparison. Cancelled comparisons cannot be exported.
+
 ## Reading the table
 
 | Status | Meaning |
@@ -47,6 +49,8 @@ Each JAR uses the first descriptor present in the following order. A combined JA
 
 For TOML, `${file.jarVersion}` uses the manifest Implementation-Version. A placeholder such as `${file.release}` looks up a scalar in the top-level `[properties]` table. File-local keys can have up to 128 letters, digits, underscores or hyphens. At most 16 replacements and 256 characters per intermediate string are supported. Missing, cyclic, non-scalar or unsupported substitutions produce an unknown version and warning. With either version unknown, changed bytes produce Changed. Global launcher properties are unavailable offline.
 
+An escaped placeholder such as `1.0-$${file.release}` is compared as the literal text `1.0-${file.release}`, even if the property changes. An inventory version such as `beta` remains visible. [Forge 1.20.x](https://github.com/MinecraftForge/MinecraftForge/blob/1.20.x/fmlloader/src/main/java/net/minecraftforge/fml/loading/moddiscovery/ModInfo.java) checks for a leading digit, so a version in this report may be rejected by the loader.
+
 Fabric and Quilt identities require string IDs and versions. Their IDs start with a lowercase ASCII letter followed by 1–63 lowercase letters, digits, hyphens or underscores. Forge excludes hyphens. NeoForge also permits dotted segments beginning with lowercase letters. JSON keys in the inspected objects must be unique. This is partial identity validation. Earlier NeoForge releases may use Forge-style metadata. Loader labels describe descriptors and do not guarantee compatibility.
 
 An unreadable, absent or unsupported descriptor produces a filename match and warning. If it changes filename too, expect a removal and addition. The same can happen when a mod changes its ID. Duplicate IDs on either side are paired by exact relative filename, with a warning.
@@ -61,11 +65,11 @@ Some Windows Java launchers convert command-line arguments through the system co
 
 ```powershell
 @('C:\Packs\Before α', 'C:\Packs\After β') | Set-Content -Encoding utf8 folders.txt
-.\packdiff-cli.exe --folders folders.txt --output changes.md
+.\bin\packdiff.bat --folders folders.txt --output changes.md
 ```
 
 ### Report contents
 
 Markdown lists differences and warnings. JSON has two arrays, `changes` and `warnings`. Each change has a status and nullable `before` and `after` objects. Each object includes kind, ID, name, version, loader, relative filename and lowercase SHA-256. Missing text fields are empty. JSON includes unchanged items for auditing. Sort and search settings never change an export.
 
-Save reports outside the scanned folders. An existing filename is always refused. Desktop export writes a snapshot in the background even if you change the selection. Wait for the success dialog before closing the app. A failed or interrupted write may leave an incomplete new file. Review reports before sharing them, including untrusted metadata, paths and warnings.
+Save reports outside the scanned folders. An existing filename is always refused. Desktop export writes a snapshot in the background even if you change the selection. The window stays open if you try to close it during export. Wait for completion, then close it again. A failed write or forced process exit may leave an incomplete new file. Review reports before sharing them, including untrusted metadata, paths and warnings.
