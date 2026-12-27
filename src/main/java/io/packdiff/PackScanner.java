@@ -13,6 +13,12 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** One bounded scan per side. An incomplete scan fails rather than reporting false removals. */
 final class PackScanner {
+    enum Scope {
+        AUTO("Auto"), MODS("Mods only"), PACK("Pack roots");
+        private final String label;
+        Scope(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
     private static final long MIB = 1024L * 1024;
     private static final int MAX_ENTRIES = 30_000;
     private static final long MAX_BYTES = 16_384 * MIB;
@@ -33,16 +39,62 @@ final class PackScanner {
     }
 
     static Comparison compare(Path before, Path after, Consumer<String> progress) throws IOException {
-        var warnings = new ArrayList<String>();
-        var left = new PackScanner("Before", warnings, progress).scan(before);
-        var right = new PackScanner("After", warnings, progress).scan(after);
-        return Comparison.between(left, right, warnings);
+        return compare(before, after, Scope.AUTO, progress, ignored -> {});
     }
 
-    private List<Item> scan(Path root) throws IOException {
-        root = root.toAbsolutePath().normalize();
+    static Comparison compare(Path before, Path after, Scope requested, Consumer<String> progress,
+                              Consumer<Scope> selected) throws IOException {
+        var warnings = new ArrayList<String>();
+        var left = new PackScanner("Before", warnings, progress);
+        var right = new PackScanner("After", warnings, progress);
+        Path a = before.toAbsolutePath().normalize();
+        Path b = after.toAbsolutePath().normalize();
+        Scope scope = left.resolve(a, requested);
+        if (right.resolve(b, requested) != scope)
+            throw new IOException("Mixed scopes. Select two pack roots or two mods folders.");
+        selected.accept(scope);
+        left.scan(a, scope);
+        right.scan(b, scope);
+        return Comparison.between(left.items, right.items, warnings);
+    }
+
+    private Scope resolve(Path root, Scope requested) throws IOException {
         if (!Files.isDirectory(root, NOFOLLOW_LINKS) || link(root)) {
             throw new IOException(side + " must be an existing local folder, not a link.");
+        }
+        if (requested != Scope.AUTO) return requested;
+        boolean namedMods = root.endsWith("mods");
+        boolean jars = false;
+        boolean children = false;
+        for (String folder : FOLDERS) {
+            Path child = root.resolve(folder);
+            if (Files.notExists(child, NOFOLLOW_LINKS)) continue;
+            if (link(child) || Files.isDirectory(child, NOFOLLOW_LINKS)) children = true;
+        }
+        if (!children) return Scope.MODS;
+        int entries = 0;
+        try (var stream = Files.newDirectoryStream(root)) {
+            for (Path path : stream) {
+                interrupt();
+                if (++entries > MAX_ENTRIES) throw new IOException(side + " exceeds the 30,000 entry limit.");
+                if (path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")
+                        && !Files.isDirectory(path, NOFOLLOW_LINKS)) jars = true;
+                if (jars || namedMods)
+                    throw new IOException(side + " is ambiguous. Choose Mods only (--scope mods) "
+                            + "or Pack roots (--scope pack).");
+            }
+        } catch (DirectoryIteratorException e) {
+            throw e.getCause();
+        }
+        return Scope.PACK;
+    }
+
+    private void scan(Path root, Scope scope) throws IOException {
+        if (scope == Scope.MODS) {
+            visit(root, "mods", Kind.MOD, 0);
+            if (items.isEmpty() && !root.endsWith("mods"))
+                throw new IOException(side + " has no JARs. Select a mods folder or a pack root.");
+            return;
         }
         boolean pack = false;
         for (String folder : FOLDERS) {
@@ -61,13 +113,7 @@ final class PackScanner {
             };
             visit(child, folder, kind, 0);
         }
-        if (!pack) {
-            visit(root, "mods", Kind.MOD, 0);
-            if (items.isEmpty() && !root.endsWith("mods")) {
-                throw new IOException(side + " has no recognised pack folders or JARs. Select a pack or mods folder.");
-            }
-        }
-        return items;
+        if (!pack) throw new IOException(side + " has no supported pack folders.");
     }
 
     private static boolean link(Path file) throws IOException {

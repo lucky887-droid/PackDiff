@@ -16,6 +16,8 @@ final class Desktop extends JPanel {
     private final Folder after = new Folder("AFTER");
     private final JButton compare = button("Compare", this::compare);
     private final JButton swap = button("⇄", this::swap);
+    private final JComboBox<PackScanner.Scope> scope = new JComboBox<>(PackScanner.Scope.values());
+    private final JLabel scopeLabel = label("Scope", 13, MUTED, false);
     private final JButton demo = button("Try sample", this::demo);
     private final JButton export = button("Export report", this::export);
     private final ResultsPanel results = new ResultsPanel();
@@ -48,6 +50,11 @@ final class Desktop extends JPanel {
         brand.add(label("  PackDiff", 25, TEXT, true));
         brand.add(label("      Minecraft modpack comparison", 14, MUTED, false));
         var actions = panel(new FlowLayout(FlowLayout.RIGHT, 8, 1));
+        scopeLabel.setLabelFor(scope);
+        scope.getAccessibleContext().setAccessibleName("Comparison scope");
+        scope.addActionListener(e -> reset());
+        actions.add(scopeLabel);
+        actions.add(scope);
         actions.add(demo);
         actions.add(export);
         var header = panel(new BorderLayout());
@@ -82,6 +89,8 @@ final class Desktop extends JPanel {
     }
 
     private void reset() {
+        scope.setEnabled(true);
+        scopeLabel.setText("Scope");
         current = null;
         sample = false;
         before.update();
@@ -107,6 +116,7 @@ final class Desktop extends JPanel {
             return;
         }
         sample = true;
+        scope.setEnabled(false);
         before.name.setText("Meadow  1.4   ·   Sample");
         after.name.setText("Meadow  1.5   ·   Sample");
         demo.setText("Exit sample");
@@ -129,7 +139,9 @@ final class Desktop extends JPanel {
         }
         Path left = before.path;
         Path right = after.path;
+        var requested = (PackScanner.Scope) scope.getSelectedItem();
         reset();
+        scope.setEnabled(false);
         before.browse.setEnabled(false);
         after.browse.setEnabled(false);
         demo.setEnabled(false);
@@ -145,8 +157,9 @@ final class Desktop extends JPanel {
         holder.add(busy, BorderLayout.NORTH);
         display(holder);
         worker = new SwingWorker<>() {
+            private PackScanner.Scope selected;
             @Override protected Comparison doInBackground() throws Exception {
-                return PackScanner.compare(left, right, this::publish);
+                return PackScanner.compare(left, right, requested, this::publish, s -> selected = s);
             }
             @Override protected void process(List<String> paths) {
                 progress.setText(paths.getLast());
@@ -161,6 +174,7 @@ final class Desktop extends JPanel {
                 reset();
                 try {
                     present(get());
+                    if (requested == PackScanner.Scope.AUTO) scopeLabel.setText(selected.toString());
                 } catch (CancellationException ignored) {
                     // The user cancelled and the selectors are ready to use again.
                 } catch (ExecutionException e) {

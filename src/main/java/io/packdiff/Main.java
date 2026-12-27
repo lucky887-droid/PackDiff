@@ -15,6 +15,7 @@ public final class Main {
 
             Select two pack roots or two mods directories. Markdown is the default.
             --folders FILE Read two folder paths from a UTF-8 file, one per line.
+            --scope MODE   auto (default), mods (direct JARs only), or pack (pack roots).
             --json         Include unchanged entries, hashes and warnings in JSON.
             --output FILE  Create a new UTF-8 report. Existing files are protected.
             --check        Return 1 for differences, 0 for none. Errors return 2.
@@ -43,11 +44,16 @@ public final class Main {
             if (folders[0].isBlank() || folders[1].isBlank()) throw new IllegalArgumentException();
             boolean json = false;
             boolean check = false;
+            PackScanner.Scope scope = null;
             Path output = null;
             for (int i = 2; i < args.length; i++) {
                 switch (args[i]) {
                     case "--json" -> json = true;
                     case "--check" -> check = true;
+                    case "--scope" -> {
+                        if (++i >= args.length || scope != null) throw new IllegalArgumentException();
+                        scope = PackScanner.Scope.valueOf(args[i].toUpperCase(java.util.Locale.ROOT));
+                    }
                     case "--output" -> {
                         if (++i >= args.length || output != null || args[i].startsWith("--"))
                             throw new IllegalArgumentException();
@@ -56,7 +62,8 @@ public final class Main {
                     default -> throw new IllegalArgumentException();
                 }
             }
-            var result = PackScanner.compare(Path.of(folders[0]), Path.of(folders[1]), ignored -> {});
+            var result = PackScanner.compare(Path.of(folders[0]), Path.of(folders[1]),
+                    scope == null ? PackScanner.Scope.AUTO : scope, ignored -> {}, s -> err.println("Scope: " + s));
             if (output == null) {
                 var writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
                 Reports.write(result, json, writer);

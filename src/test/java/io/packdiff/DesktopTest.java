@@ -28,7 +28,7 @@ class DesktopTest {
             assertEquals(1, table.getRowCount());
             field.setText("");
             button(app, "Changes").doClick(0);
-            find(app, JComboBox.class).setSelectedIndex(2);
+            find(find(app, ResultsPanel.class), JComboBox.class).setSelectedIndex(2);
             assertEquals(1, table.getRowCount());
             table.setRowSelectionInterval(0, 0);
             assertTrue(button(app, "View details").isEnabled());
@@ -40,6 +40,7 @@ class DesktopTest {
     @Test void folderDropsRunARealBackgroundComparison() throws Exception {
         var a = Files.createDirectories(root.resolve("A/mods"));
         var b = Files.createDirectories(root.resolve("B/mods"));
+        Files.createDirectories(b.resolve("config"));
         ScannerTest.jar(b.resolve("x.jar"), "fabric.mod.json",
                 "{\"id\":\"abc\",\"version\":\"2\",\"name\":\"<html><b>sample</b>\"}");
         AtomicReference<Desktop> instance = new AtomicReference<>();
@@ -52,6 +53,7 @@ class DesktopTest {
             assertEquals(2, targets.size());
             drop(targets.get(0), a);
             drop(targets.get(1), b);
+            find(app, JComboBox.class).setSelectedItem(PackScanner.Scope.MODS);
             button(app, "Compare").doClick(0);
         });
         var done = new java.util.concurrent.CountDownLatch(1);
