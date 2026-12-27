@@ -6,7 +6,7 @@ Use JDK 21 and the Gradle wrapper. Run `./gradlew clean test installDist` (Windo
 
 ## Milestones
 - [x] Bootstrap build and recovery plan
-- [ ] Bounded, read-only folder comparison, reports and CLI
+- [x] Bounded, read-only folder comparison, reports and CLI (compile once Desktop is present)
 - [ ] Desktop workflow, filters, export and demonstration
 - [ ] Regression tests, CI, packaging, documentation and release checks
 

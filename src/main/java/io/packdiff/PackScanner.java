@@ -1,0 +1,155 @@
+package io.packdiff;
+
+import java.io.*;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.*;
+import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.Consumer;
+
+import static io.packdiff.Comparison.*;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+/** One bounded scan per side. An incomplete scan fails rather than reporting false removals. */
+final class PackScanner {
+    private static final long MIB = 1024L * 1024;
+    private static final int MAX_ENTRIES = 30_000;
+    private static final long MAX_BYTES = 16_384 * MIB;
+    private static final List<String> FOLDERS = List.of("mods", "config", "defaultconfigs", "kubejs", "scripts");
+
+    private final List<Item> items = new ArrayList<>();
+    private final List<String> warnings;
+    private final String side;
+    private final Consumer<String> progress;
+    private final byte[] block = new byte[64 * 1024];
+    private int visited;
+    private long bytes;
+
+    private PackScanner(String side, List<String> warnings, Consumer<String> progress) {
+        this.side = side;
+        this.warnings = warnings;
+        this.progress = progress;
+    }
+
+    static Comparison compare(Path before, Path after, Consumer<String> progress) throws IOException {
+        var warnings = new ArrayList<String>();
+        var left = new PackScanner("Before", warnings, progress).scan(before);
+        var right = new PackScanner("After", warnings, progress).scan(after);
+        return Comparison.between(left, right, warnings);
+    }
+
+    private List<Item> scan(Path root) throws IOException {
+        root = root.toAbsolutePath().normalize();
+        if (!Files.isDirectory(root, NOFOLLOW_LINKS) || link(root)) {
+            throw new IOException(side + " must be an existing local folder, not a link.");
+        }
+        boolean pack = false;
+        for (String folder : FOLDERS) {
+            Path child = root.resolve(folder);
+            if (Files.notExists(child, NOFOLLOW_LINKS)) continue;
+            if (link(child)) {
+                warnings.add(side + ": skipped linked folder " + folder);
+                continue;
+            }
+            if (!Files.isDirectory(child, NOFOLLOW_LINKS)) continue;
+            pack = true;
+            Kind kind = switch (folder) {
+                case "mods" -> Kind.MOD;
+                case "config", "defaultconfigs" -> Kind.CONFIG;
+                default -> Kind.SCRIPT;
+            };
+            visit(child, folder, kind, 0);
+        }
+        if (!pack) {
+            visit(root, "mods", Kind.MOD, 0);
+            if (items.isEmpty() && !root.endsWith("mods")) {
+                throw new IOException(side + " has no recognised pack folders or JARs. Select a pack or mods folder.");
+            }
+        }
+        return items;
+    }
+
+    private static boolean link(Path file) throws IOException {
+        if (Files.isSymbolicLink(file)) return true;
+        // A Windows junction is a reparse point, but is not necessarily a Java symbolic link.
+        return File.separatorChar == '\\' && ((int) Files.getAttribute(file, "dos:attributes", NOFOLLOW_LINKS)
+                & 0x400) != 0;
+    }
+
+    private void visit(Path folder, String prefix, Kind kind, int depth) throws IOException {
+        if (depth > 24) throw new IOException(side + " exceeds the 24-level folder limit.");
+        try (var entries = Files.newDirectoryStream(folder)) {
+            for (Path path : entries) {
+                interrupt();
+                if (++visited > MAX_ENTRIES) throw new IOException(side + " exceeds the 30,000 entry limit.");
+                String relative = prefix + "/" + path.getFileName();
+                if (relative.length() > 1024 || relative.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
+                    throw new IOException(side + " has an unsafe or overly long filename.");
+                if (link(path)) {
+                    warnings.add(side + ": skipped link " + relative);
+                    continue;
+                }
+                var attrs = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
+                if (attrs.isDirectory() && kind != Kind.MOD) visit(path, relative, kind, depth + 1);
+                if (!attrs.isRegularFile()) continue;
+                if (kind == Kind.MOD && !relative.toLowerCase(Locale.ROOT).endsWith(".jar")) continue;
+                progress.accept(side + "  /  " + relative);
+                String digest = hash(path, attrs.size(), kind == Kind.MOD ? 512 * MIB : 64 * MIB);
+                if (kind == Kind.MOD) addJar(path, relative, digest);
+                else items.add(new Item(kind, "", relative, "", "", relative, digest));
+                if (items.size() > MAX_ENTRIES) throw new IOException(side + " has too many items.");
+                var end = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW_LINKS);
+                if (attrs.size() != end.size() || !attrs.lastModifiedTime().equals(end.lastModifiedTime())
+                        || !Objects.equals(attrs.fileKey(), end.fileKey())) {
+                    throw new IOException(side + " changed while scanning. Close Minecraft and try again.");
+                }
+            }
+        } catch (DirectoryIteratorException e) {
+            throw e.getCause();
+        }
+    }
+
+    private void addJar(Path file, String relative, String digest) {
+        List<ModMetadata> info;
+        try {
+            info = ModMetadata.read(file);
+        } catch (IOException e) {
+            info = List.of();
+        }
+        if (info.isEmpty()) {
+            warnings.add(side + ": no readable supported metadata in " + relative + ". Matched by filename.");
+            items.add(new Item(Kind.MOD, "", file.getFileName().toString(), "", "Unknown", relative, digest));
+        }
+        for (var mod : info) {
+            items.add(new Item(Kind.MOD, mod.id(), mod.name(), mod.version(), mod.loader(), relative, digest));
+        }
+    }
+
+    private String hash(Path path, long size, long limit) throws IOException {
+        if (size > limit || bytes + size > MAX_BYTES)
+            throw new IOException(side + " exceeds a file or total size limit. See SECURITY.md.");
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+        long read = 0;
+        try (var in = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+            for (int n; (n = in.read(block)) != -1;) {
+                interrupt();
+                read += n;
+                if (read > size) throw new IOException(side + " changed during the scan.");
+                digest.update(block, 0, n);
+            }
+        }
+        if (read != size) throw new IOException(side + " changed during the scan.");
+        bytes += read;
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void interrupt() {
+        if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+    }
+}
