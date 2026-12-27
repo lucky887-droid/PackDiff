@@ -13,7 +13,15 @@ Meadow-1.4/              Meadow-1.5/
   saves/                 (ignored)
 ```
 
-Choose the two Meadow folders to include configuration files. Choose both `mods` folders to compare only mods. If you mix scopes, configuration files on just one side appear added or removed. A folder named `mods` can be empty. Other standalone folders must contain a JAR. When a pack subdirectory is present, the pack-root interpretation takes precedence.
+Choose the two Meadow folders to include configuration files. Choose both `mods` folders to compare only JARs. Both sides use the same scope. The CLI prints the selected scope on standard error. The desktop shows the selected mode above the folders.
+
+| Desktop | CLI | Behavior |
+| --- | --- | --- |
+| Auto | `--scope auto` | Detect both inputs. Stop on mixed scopes, a top-level JAR beside a recognized directory, or a folder named mods containing recognized subdirectories. |
+| Mods only | `--scope mods` | Read direct JARs in both selections and ignore all subdirectories. A folder named mods may be empty. Other standalone directories must have a JAR. |
+| Pack roots | `--scope pack` | Read only supported child folders. Ignore root-level JARs such as a server launcher. Each side must contain at least one supported directory. |
+
+For example, select **Mods only** when comparing two mods folders with their own config subfolders. Ambiguous Auto input returns CLI exit 2 before any report is created.
 
 ## Reading the table
 
@@ -26,7 +34,7 @@ Choose the two Meadow folders to include configuration files. Choose both `mods`
 | Changed | Same relative path with different bytes, or a matching mod ID with unknown version and different bytes |
 | Unchanged | Matching entry with identical bytes and path |
 
-**Modified** groups Updated, Repacked, Renamed and Changed. Search also matches file paths and hashes. Cells show version strings when available, filenames for renames and abbreviated hashes otherwise. Select a row and press Enter to inspect its full fingerprints. For changes in both version and filename, the version takes priority.
+**Modified** groups Updated, Repacked, Renamed and Changed. Search covers status, type, names, IDs, loaders, versions, file paths and hashes on both sides. Cells show version strings when available, filenames for renames and abbreviated hashes otherwise. With focus on the table, Alt+1 to Alt+5 sort by column. Press Enter to inspect full fingerprints. For changes in both known version and filename, the version takes priority. Above 500 rows searches wait for 150 ms of inactivity. Large sorts and filters run in the background and newer requests supersede earlier ones.
 
 ## How metadata is interpreted
 
@@ -37,9 +45,13 @@ Each JAR uses the first descriptor present in the following order. A combined JA
 3. `META-INF/neoforge.mods.toml` → all `[[mods]]` entries
 4. `META-INF/mods.toml` → all `[[mods]]` entries
 
-For TOML, the standard `${file.jarVersion}` placeholder uses the JAR manifest's Implementation-Version when present. Loader labels describe descriptors. Earlier NeoForge releases may use Forge-style metadata. PackDiff makes no Minecraft version or compatibility judgment.
+For TOML, `${file.jarVersion}` uses the manifest Implementation-Version. A placeholder such as `${file.release}` looks up a scalar in the top-level `[properties]` table. File-local keys can have up to 128 letters, digits, underscores or hyphens. At most 16 replacements and 256 characters per intermediate string are supported. Missing, cyclic, non-scalar or unsupported substitutions produce an unknown version and warning. With either version unknown, changed bytes produce Changed. Global launcher properties are unavailable offline.
 
-An unreadable, absent or unsupported descriptor produces a filename match and warning. If it changes filename too, expect a removal and addition. The same can happen when a mod changes its ID. Duplicate IDs on either side are paired by exact relative filename, with a warning. Only active top-level `.jar` files are considered. Nested mods, old `mcmod.info` metadata and disabled extensions are outside this release's scope.
+Fabric and Quilt identities require string IDs and versions. Their IDs start with a lowercase ASCII letter followed by 1–63 lowercase letters, digits, hyphens or underscores. Forge excludes hyphens. NeoForge also permits dotted segments beginning with lowercase letters. JSON keys in the inspected objects must be unique. This is partial identity validation. Earlier NeoForge releases may use Forge-style metadata. Loader labels describe descriptors and do not guarantee compatibility.
+
+An unreadable, absent or unsupported descriptor produces a filename match and warning. If it changes filename too, expect a removal and addition. The same can happen when a mod changes its ID. Duplicate IDs on either side are paired by exact relative filename, with a warning.
+
+This is a physical inventory of direct regular JARs, including dot-prefixed names, hidden files and uppercase extensions. PackDiff warns about those exceptions for Fabric descriptors because [Fabric Loader 0.20.1](https://github.com/FabricMC/fabric-loader/blob/0.20.1/src/main/java/net/fabricmc/loader/impl/discovery/DirectoryModCandidateFinder.java#L79-L93) skips them. It does not project that behavior onto other loaders. Nested mods, old `mcmod.info` metadata and disabled extensions are outside this release's scope.
 
 ## Reports
 
@@ -56,4 +68,4 @@ Some Windows Java launchers convert command-line arguments through the system co
 
 Markdown lists differences and warnings. JSON has two arrays, `changes` and `warnings`. Each change has a status and nullable `before` and `after` objects. Each object includes kind, ID, name, version, loader, relative filename and lowercase SHA-256. Missing text fields are empty. JSON includes unchanged items for auditing. Sort and search settings never change an export.
 
-Save reports outside the scanned folders. An existing filename is always refused. A failed write may leave an incomplete new file. Review reports before sharing them, including untrusted metadata, paths and warnings.
+Save reports outside the scanned folders. An existing filename is always refused. Desktop export writes a snapshot in the background even if you change the selection. Wait for the success dialog before closing the app. A failed or interrupted write may leave an incomplete new file. Review reports before sharing them, including untrusted metadata, paths and warnings.

@@ -16,7 +16,7 @@ For a first exercise, change the version of one fictional mod in `Demo.java`. Ru
 
 ## Local checks
 
-Use JDK 21. Run `./gradlew clean check installDist` or `.\gradlew.bat clean check installDist` on Windows. Open `build/reports/tests/test/index.html` for test results. The link test is skipped on file systems without symlink privileges. CI requests Linux, Windows and macOS checks. Always exercise the real desktop on the target OS before publishing.
+Use JDK 21. Run `./gradlew clean check installDist distZip` or `.\gradlew.bat clean check installDist distZip` on Windows. Run `python3 tools/verify_packages.py` with Python 3.10+ to verify extracted Java packages and run fixture comparisons. Open `build/reports/tests/test/index.html` for test results. The file link test requires symlinks on Unix and can skip on Windows when permission is unavailable. CI requests Linux, Windows and macOS checks. Always exercise the real desktop on the target OS before publishing.
 
 To regenerate the sample screenshot and Windows icon after `installDist`, use PowerShell from the repository root.
 
@@ -31,4 +31,13 @@ Use explicit versions and review the upstream release and security advisories. W
 
 ## Releases
 
-Update the version in Gradle, the CLI help, the packaging script and documentation. Run the Windows packaging script and inspect both ZIPs, the accompanying SHA-256 files and third-party notices. Confirm the portable launcher works after extraction without a separate Java installation. Review the runtime redistribution terms and make matching runtime source available with any public portable release. CI saves build artifacts without publishing releases.
+Update `src/main/resources/packdiff.version` and record the change in the changelog. Gradle, both launch paths and the packaging script use that resource. Follow [runtime release checks](docs/RUNTIME.md). Verify both ZIPs, sidecars and third-party notices. The verifier runs actual comparisons, checks for missed changes, tests overwrite protection, verifies Markdown links and launches the portable CLI without a system JDK on PATH. CI performs checks without uploading artifacts. A passing build does not authorize publication.
+
+## Desktop performance probe
+
+After installDist run these PowerShell commands with a fresh report filename. The synthetic 60,000-row benchmark prints microseconds spent in each event handler and wall time for sort and export. Compare repeated runs on the same host and JDK. These timings are diagnostics, not CI pass thresholds.
+
+```powershell
+javac -encoding UTF-8 -cp 'build/install/packdiff/lib/*' -d build/probe tools/Benchmark.java
+java -Xmx512m '-Djava.awt.headless=true' -cp 'build/probe;build/install/packdiff/lib/*' io.packdiff.Benchmark build/probe.json
+```

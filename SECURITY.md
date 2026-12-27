@@ -27,8 +27,14 @@ PackDiff reads **user-selected local folders**. It never starts Minecraft, loads
 | Individual descriptor or manifest | 256 KiB decompressed, 512 KiB compressed |
 | JSON / TOML nesting | 64 |
 | Declared TOML mods per file | 128 |
+| File-local substitutions per version / intermediate characters | 16 / 256 |
+| UTF-8 CLI folder list | 256 KiB |
 
 File, tree and total size violations abort comparison. Archive metadata restrictions produce a warning and filename fallback. Review warnings even when the exit code is zero.
+
+Ambiguous Auto selections and mixed scopes abort before export. Only literal file-local scalar properties and the manifest version are resolved. No system properties, scripts or external URLs are evaluated. Unresolved versions are marked unknown. Physical inventory includes JARs that a loader may skip.
+
+Portable builds pin the full Temurin archive, its source and the corresponding build script snapshot. The build checks all three SHA-256 values and compares packaged module notices against the pinned JDK. See [runtime release checks](docs/RUNTIME.md). The build workflow has no artifact publishing step.
 
 ## Build integrity
 
